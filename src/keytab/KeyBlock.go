@@ -28,15 +28,18 @@ type KeyBlock struct {
 //
 // Returns:
 //   - error: An error if the parsing failed.
-func (k *KeyBlock) FromBytes(data []byte) error {
+func (k *KeyBlock) FromBytes(data []byte, order binary.ByteOrder) error {
+	if order == nil {
+		order = binary.BigEndian
+	}
 	if len(data) < 2 {
 		return fmt.Errorf("data too short to read key block encryption type: need 2 bytes, have %d", len(data))
 	}
 
-	k.Type = EncryptionType(binary.BigEndian.Uint16(data[0:2]))
+	k.Type = EncryptionType(order.Uint16(data[0:2]))
 	k.RawBytesSize = 2
 
-	if err := k.Key.FromBytes(data[2:]); err != nil {
+	if err := k.Key.FromBytes(data[2:], order); err != nil {
 		return err
 	}
 	k.RawBytesSize += k.Key.RawBytesSize
@@ -48,14 +51,17 @@ func (k *KeyBlock) FromBytes(data []byte) error {
 //
 // Returns:
 //   - ([]byte, error): The byte array and an error if the conversion failed.
-func (k *KeyBlock) ToBytes() ([]byte, error) {
+func (k *KeyBlock) ToBytes(order binary.ByteOrder) ([]byte, error) {
+	if order == nil {
+		order = binary.BigEndian
+	}
 	data := make([]byte, 0)
 
 	buffer := make([]byte, 2)
-	binary.BigEndian.PutUint16(buffer, uint16(k.Type))
+	order.PutUint16(buffer, uint16(k.Type))
 	data = append(data, buffer...)
 
-	keyBytes, err := k.Key.ToBytes()
+	keyBytes, err := k.Key.ToBytes(order)
 	if err != nil {
 		return nil, err
 	}

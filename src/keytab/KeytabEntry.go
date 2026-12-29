@@ -1,7 +1,6 @@
 package keytab
 
 import (
-	"encoding/binary"
 	"fmt"
 	"strings"
 	"time"
@@ -34,7 +33,8 @@ type KeytabEntry struct {
 //
 // Returns:
 //   - error: An error if the parsing fails.
-func (k *KeytabEntry) FromBytes(data []byte) error {
+func (k *KeytabEntry) FromBytes(data []byte, version uint16) error {
+	order := orderForVersion(version)
 	k.RawBytesSize = 0
 	k.RawBytes = data
 
@@ -42,7 +42,7 @@ func (k *KeytabEntry) FromBytes(data []byte) error {
 	if len(data) < 4 {
 		return fmt.Errorf("data too short to read keytab entry size: need 4 bytes, have %d", len(data))
 	}
-	k.Size = binary.BigEndian.Uint32(data[0:4])
+	k.Size = order.Uint32(data[0:4])
 	data = data[4:]
 	if uint32(len(data)) < k.Size {
 		return fmt.Errorf("keytab entry size %d exceeds available data: have %d bytes", k.Size, len(data))
@@ -50,17 +50,25 @@ func (k *KeytabEntry) FromBytes(data []byte) error {
 	data = data[:k.Size]
 	k.RawBytesSize += 4
 
-	// NumComponents
+	// NumComponents (v1 count includes the realm)
 	if len(data) < 2 {
 		return fmt.Errorf("data too short to read number of components: need 2 bytes, have %d", len(data))
 	}
-	k.NumComponents = binary.BigEndian.Uint16(data[0:2])
+	rawComponentCount := order.Uint16(data[0:2])
 	data = data[2:]
 	k.RawBytesSize += 2
+	if includesRealmInComponentCount(version) {
+		if rawComponentCount < 1 {
+			return fmt.Errorf("invalid version 1 component count %d (must include realm)", rawComponentCount)
+		}
+		k.NumComponents = rawComponentCount - 1
+	} else {
+		k.NumComponents = rawComponentCount
+	}
 
 	// Realm
 	k.Realm = CountedOctetString{}
-	if err := k.Realm.FromBytes(data); err != nil {
+	if err := k.Realm.FromBytes(data, order); err != nil {
 		return err
 	}
 	data = data[k.Realm.RawBytesSize:]
@@ -70,7 +78,7 @@ func (k *KeytabEntry) FromBytes(data []byte) error {
 	k.Components = make([]CountedOctetString, 0, k.NumComponents)
 	for i := uint16(0); i < k.NumComponents; i++ {
 		component := CountedOctetString{}
-		if err := component.FromBytes(data); err != nil {
+		if err := component.FromBytes(data, order); err != nil {
 			return err
 		}
 		k.Components = append(k.Components, component)
@@ -78,19 +86,23 @@ func (k *KeytabEntry) FromBytes(data []byte) error {
 		k.RawBytesSize += component.RawBytesSize
 	}
 
-	// NameType
-	if len(data) < 4 {
-		return fmt.Errorf("data too short to read name type: need 4 bytes, have %d", len(data))
+	// NameType (omitted in version 1)
+	if hasNameTypeField(version) {
+		if len(data) < 4 {
+			return fmt.Errorf("data too short to read name type: need 4 bytes, have %d", len(data))
+		}
+		k.NameType = order.Uint32(data[0:4])
+		data = data[4:]
+		k.RawBytesSize += 4
+	} else {
+		k.NameType = 0
 	}
-	k.NameType = binary.BigEndian.Uint32(data[0:4])
-	data = data[4:]
-	k.RawBytesSize += 4
 
 	// Timestamp
 	if len(data) < 4 {
 		return fmt.Errorf("data too short to read timestamp: need 4 bytes, have %d", len(data))
 	}
-	k.Timestamp = binary.BigEndian.Uint32(data[0:4])
+	k.Timestamp = order.Uint32(data[0:4])
 	data = data[4:]
 	k.RawBytesSize += 4
 
@@ -103,7 +115,7 @@ func (k *KeytabEntry) FromBytes(data []byte) error {
 	k.RawBytesSize += 1
 
 	// Key
-	if err := k.Key.FromBytes(data); err != nil {
+	if err := k.Key.FromBytes(data, order); err != nil {
 		return err
 	}
 	data = data[k.Key.RawBytesSize:]
@@ -114,10 +126,9 @@ func (k *KeytabEntry) FromBytes(data []byte) error {
 	// when at least 4 bytes remain in the entry record. When present it supersedes
 	// the 8-bit Vno8 value.
 	if len(data) >= 4 {
-		k.Vno = binary.BigEndian.Uint32(data[0:4])
+		k.Vno = order.Uint32(data[0:4])
 		k.HasVno = true
 		k.RawBytesSize += 4
-		// data = data[4:]
 	} else {
 		k.Vno = 0
 		k.HasVno = false
@@ -133,18 +144,23 @@ func (k *KeytabEntry) FromBytes(data []byte) error {
 // Returns:
 //   - []byte: The byte array representation of the KeytabEntry.
 //   - error: An error if the conversion fails.
-func (k *KeytabEntry) ToBytes() ([]byte, error) {
+func (k *KeytabEntry) ToBytes(version uint16) ([]byte, error) {
+	order := orderForVersion(version)
 	data := make([]byte, 0)
 
 	buffer4 := make([]byte, 4)
 	buffer2 := make([]byte, 2)
 
-	// Add the number of components
-	binary.BigEndian.PutUint16(buffer2, k.NumComponents)
+	// Add the number of components (v1 includes realm in the on-disk count)
+	onDiskCount := k.NumComponents
+	if includesRealmInComponentCount(version) {
+		onDiskCount = k.NumComponents + 1
+	}
+	order.PutUint16(buffer2, onDiskCount)
 	data = append(data, buffer2...)
 
 	// Add the realm
-	realmBytes, err := k.Realm.ToBytes()
+	realmBytes, err := k.Realm.ToBytes(order)
 	if err != nil {
 		return nil, err
 	}
@@ -152,26 +168,28 @@ func (k *KeytabEntry) ToBytes() ([]byte, error) {
 
 	// Add the components
 	for _, component := range k.Components {
-		componentBytes, err := component.ToBytes()
+		componentBytes, err := component.ToBytes(order)
 		if err != nil {
 			return nil, err
 		}
 		data = append(data, componentBytes...)
 	}
 
-	// Add the name type
-	binary.BigEndian.PutUint32(buffer4, k.NameType)
-	data = append(data, buffer4...)
+	// Add the name type (omitted in version 1)
+	if hasNameTypeField(version) {
+		order.PutUint32(buffer4, k.NameType)
+		data = append(data, buffer4...)
+	}
 
 	// Add the timestamp
-	binary.BigEndian.PutUint32(buffer4, k.Timestamp)
+	order.PutUint32(buffer4, k.Timestamp)
 	data = append(data, buffer4...)
 
 	// Add the vno8
 	data = append(data, k.Vno8)
 
 	// Add the key
-	keyBytes, err := k.Key.ToBytes()
+	keyBytes, err := k.Key.ToBytes(order)
 	if err != nil {
 		return nil, err
 	}
@@ -180,12 +198,12 @@ func (k *KeytabEntry) ToBytes() ([]byte, error) {
 	// Add the vno only when the optional 32-bit key version number extension is
 	// present, so that entries read without it round-trip to the same bytes.
 	if k.HasVno {
-		binary.BigEndian.PutUint32(buffer4, k.Vno)
+		order.PutUint32(buffer4, k.Vno)
 		data = append(data, buffer4...)
 	}
 
 	// At the start of the data, add the size of the entry
-	binary.BigEndian.PutUint32(buffer4, uint32(len(data)))
+	order.PutUint32(buffer4, uint32(len(data)))
 	data = append(buffer4, data...)
 
 	return data, nil
@@ -195,8 +213,8 @@ func (k *KeytabEntry) ToBytes() ([]byte, error) {
 //
 // Returns:
 //   - error: An error if the update fails.
-func (k *KeytabEntry) UpdateSize() error {
-	bytes, err := k.ToBytes()
+func (k *KeytabEntry) UpdateSize(version uint16) error {
+	bytes, err := k.ToBytes(version)
 	if err != nil {
 		return err
 	}

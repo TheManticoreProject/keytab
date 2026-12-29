@@ -31,12 +31,15 @@ type CountedOctetString struct {
 //
 // Returns:
 //   - error: An error if the parsing fails.
-func (c *CountedOctetString) FromBytes(data []byte) error {
+func (c *CountedOctetString) FromBytes(data []byte, order binary.ByteOrder) error {
+	if order == nil {
+		order = binary.BigEndian
+	}
 	if len(data) < 2 {
 		return fmt.Errorf("data too short to read counted octet string length: need 2 bytes, have %d", len(data))
 	}
 
-	c.Length = binary.BigEndian.Uint16(data[0:2])
+	c.Length = order.Uint16(data[0:2])
 
 	if len(data) < 2+int(c.Length) {
 		return fmt.Errorf("data too short to read counted octet string data: need %d bytes, have %d", 2+int(c.Length), len(data))
@@ -55,7 +58,10 @@ func (c *CountedOctetString) FromBytes(data []byte) error {
 // Returns:
 //   - []byte: The byte array representation of the CountedOctetString.
 //   - error: An error if the conversion fails.
-func (c *CountedOctetString) ToBytes() ([]byte, error) {
+func (c *CountedOctetString) ToBytes(order binary.ByteOrder) ([]byte, error) {
+	if order == nil {
+		order = binary.BigEndian
+	}
 	if c.Length != uint16(len(c.Data)) {
 		return nil, fmt.Errorf("length of data is not equal to the length of the counted octet string")
 	}
@@ -63,7 +69,7 @@ func (c *CountedOctetString) ToBytes() ([]byte, error) {
 	data := make([]byte, 0)
 
 	buffer := make([]byte, 2)
-	binary.BigEndian.PutUint16(buffer, c.Length)
+	order.PutUint16(buffer, c.Length)
 	data = append(data, buffer...)
 
 	data = append(data, c.Data...)
