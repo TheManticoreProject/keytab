@@ -2,6 +2,7 @@ package keytab
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"testing"
 )
@@ -12,8 +13,8 @@ func Test_CountedOctetString_FromBytes(t *testing.T) {
 	c1.Length = uint16(len(c1.Data))
 
 	c2 := CountedOctetString{}
-	c1Bytes, _ := c1.ToBytes()
-	err := c2.FromBytes(c1Bytes)
+	c1Bytes, _ := c1.ToBytes(binary.BigEndian)
+	err := c2.FromBytes(c1Bytes, binary.BigEndian)
 	if err != nil {
 		t.Errorf("Error parsing counted octet string: %v", err)
 	}

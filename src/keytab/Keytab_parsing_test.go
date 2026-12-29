@@ -26,10 +26,10 @@ func validEntryBytes(t *testing.T) []byte {
 			Key:  CountedOctetString{Length: 16, Data: []byte("\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f")},
 		},
 	}
-	if err := entry.UpdateSize(); err != nil {
+	if err := entry.UpdateSize(FileFormatVersion2); err != nil {
 		t.Fatalf("UpdateSize failed: %v", err)
 	}
-	b, err := entry.ToBytes()
+	b, err := entry.ToBytes(FileFormatVersion2)
 	if err != nil {
 		t.Fatalf("ToBytes failed: %v", err)
 	}

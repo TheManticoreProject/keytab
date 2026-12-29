@@ -34,18 +34,18 @@ func Test_KeytabEntry_ToBytesFromBytesInvolution(t *testing.T) {
 		Vno: 0,
 	}
 	entry1.Size = 0
-	err := entry1.UpdateSize()
+	err := entry1.UpdateSize(FileFormatVersion2)
 	if err != nil {
 		t.Errorf("Error updating size: %v", err)
 	}
-	entry1Bytes, _ := entry1.ToBytes()
+	entry1Bytes, _ := entry1.ToBytes(FileFormatVersion2)
 
 	entry2 := KeytabEntry{}
-	entry2.FromBytes(entry1Bytes)
-	entry2Bytes, _ := entry2.ToBytes()
+	entry2.FromBytes(entry1Bytes, FileFormatVersion2)
+	entry2Bytes, _ := entry2.ToBytes(FileFormatVersion2)
 
 	if !bytes.Equal(entry1Bytes, entry2Bytes) {
-		t.Errorf("entry2.FromBytes(entry1Bytes) is not equal to Entry1.ToBytes().")
+		t.Errorf("entry2.FromBytes(entry1Bytes, FileFormatVersion2) is not equal to Entry1.ToBytes(FileFormatVersion2).")
 		fmt.Printf("entry1: %s\n", hex.EncodeToString(entry1Bytes))
 		fmt.Printf("entry2: %s\n", hex.EncodeToString(entry2Bytes))
 	}
